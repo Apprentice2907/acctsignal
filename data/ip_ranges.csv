@@ -1,0 +1,24 @@
+cidr,kind,company_name,company_domain,asn
+198.18.1.0/24,company,Northwind Logistics,northwind.example,64601
+198.18.2.0/24,company,Contoso Health,contoso-health.example,64602
+198.18.3.0/24,company,Fabrikam Robotics,fabrikam.example,64603
+198.18.4.0/24,company,Tailspin Airways,tailspin.example,64604
+198.18.5.0/24,company,Litware Software,litware.example,64605
+198.18.6.0/24,company,Adatum Finance,adatum.example,64606
+198.18.7.0/24,company,Proseware Media,proseware.example,64607
+198.18.8.0/24,company,Woodgrove Bank,woodgrove.example,64608
+198.18.9.0/24,company,Lucerne Publishing,lucerne.example,64609
+198.18.10.0/24,company,Wingtip Toys,wingtip.example,64610
+198.18.11.0/24,company,Alpine Ski House,alpineski.example,64611
+198.18.12.0/24,company,Coho Winery,coho.example,64612
+198.18.13.0/24,company,Fourth Coffee,fourthcoffee.example,64613
+198.18.14.0/24,company,Margie's Travel,margies.example,64614
+198.18.15.0/24,company,Trey Research,treyresearch.example,64615
+198.18.16.0/24,company,Blue Yonder Labs,blueyonder.example,64616
+198.18.17.0/24,company,Graphic Design Institute,gdi.example,64617
+198.18.18.0/24,company,School of Fine Art,finearts.example,64618
+198.18.19.0/24,company,VanArsdel Retail,vanarsdel.example,64619
+198.18.20.0/24,company,Relecloud Systems,relecloud.example,64620
+203.0.113.0/25,hosting,CloudHost A,,64900
+203.0.113.128/25,hosting,VPN Exit Network,,64901
+192.0.2.0/24,isp,Residential ISP,,64950

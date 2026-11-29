@@ -1,0 +1,302 @@
+{
+  "cases": 16,
+  "pass_rate": 0.938,
+  "by_check": {
+    "action": 0.938,
+    "grounded": 1.0,
+    "includes": 1.0,
+    "excludes": 1.0,
+    "numbers": 1.0
+  },
+  "results": {
+    "hot-buyer": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Contoso Health is visiting 2.8x more than usual, focused on pricing evaluation, integration research, peer validation (14 pricing views, 34 sessions in 7 days).",
+        "keywords": [
+          "pricing evaluation",
+          "integration research",
+          "peer validation"
+        ],
+        "recommended_action": "sales_outreach"
+      }
+    },
+    "evaluating-docs": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Litware Software is visiting 2.1x more than usual, focused on pricing evaluation, technical evaluation, integration research (9 pricing views, 22 sessions in 7 days).",
+        "keywords": [
+          "pricing evaluation",
+          "technical evaluation",
+          "integration research"
+        ],
+        "recommended_action": "sales_outreach"
+      }
+    },
+    "casual-reader": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Fourth Coffee is visiting at a normal rate, focused on early research, technical evaluation (1 pricing views, 4 sessions in 7 days).",
+        "keywords": [
+          "early research",
+          "technical evaluation"
+        ],
+        "recommended_action": "monitor"
+      }
+    },
+    "careers-surge": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Coho Winery traffic is mostly careers pages; likely job seekers, not a buying team.",
+        "keywords": [
+          "job seeking",
+          "early research"
+        ],
+        "recommended_action": "monitor"
+      }
+    },
+    "threshold-exact": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Margie's Travel is visiting 1.5x more than usual, focused on pricing evaluation, early research (6 pricing views, 10 sessions in 7 days).",
+        "keywords": [
+          "pricing evaluation",
+          "early research"
+        ],
+        "recommended_action": "sales_outreach"
+      }
+    },
+    "threshold-minus-one": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Wingtip Toys is visiting 1.5x more than usual, focused on pricing evaluation, early research (6 pricing views, 9 sessions in 7 days).",
+        "keywords": [
+          "pricing evaluation",
+          "early research"
+        ],
+        "recommended_action": "nurture"
+      }
+    },
+    "silent-account": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Northwind Logistics has no meaningful activity in the last 7 days.",
+        "keywords": [],
+        "recommended_action": "monitor"
+      }
+    },
+    "steady-evaluator": {
+      "passed": false,
+      "checks": {
+        "action": false,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Alpine Ski House is visiting at a normal rate, focused on pricing evaluation, peer validation (8 pricing views, 6 sessions in 7 days).",
+        "keywords": [
+          "pricing evaluation",
+          "peer validation"
+        ],
+        "recommended_action": "nurture"
+      }
+    },
+    "almost-surge": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Trey Research is visiting at a normal rate, focused on technical evaluation, integration research (2 pricing views, 12 sessions in 7 days).",
+        "keywords": [
+          "technical evaluation",
+          "integration research"
+        ],
+        "recommended_action": "nurture"
+      }
+    },
+    "capped-surge": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Fabrikam Robotics is visiting 3.5x more than usual, focused on early research, technical evaluation, integration research (3 pricing views, 15 sessions in 7 days).",
+        "keywords": [
+          "early research",
+          "technical evaluation",
+          "integration research"
+        ],
+        "recommended_action": "sales_outreach"
+      }
+    },
+    "light-blog": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Blue Yonder Labs is visiting at a normal rate, focused on early research (0 pricing views, 3 sessions in 7 days).",
+        "keywords": [
+          "early research"
+        ],
+        "recommended_action": "monitor"
+      }
+    },
+    "integration-first": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Adatum Finance is visiting 1.8x more than usual, focused on integration research, pricing evaluation, technical evaluation (4 pricing views, 12 sessions in 7 days).",
+        "keywords": [
+          "integration research",
+          "pricing evaluation",
+          "technical evaluation"
+        ],
+        "recommended_action": "sales_outreach"
+      }
+    },
+    "cooling-off": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Proseware Media is visiting less than usual, focused on technical evaluation (1 pricing views, 2 sessions in 7 days).",
+        "keywords": [
+          "technical evaluation"
+        ],
+        "recommended_action": "monitor"
+      }
+    },
+    "enterprise-deal": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Woodgrove Bank is visiting 2.4x more than usual, focused on pricing evaluation, peer validation, integration research (11 pricing views, 28 sessions in 7 days).",
+        "keywords": [
+          "pricing evaluation",
+          "peer validation",
+          "integration research"
+        ],
+        "recommended_action": "sales_outreach"
+      }
+    },
+    "mid-funnel": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Lucerne Publishing is visiting at a normal rate, focused on peer validation, early research (3 pricing views, 9 sessions in 7 days).",
+        "keywords": [
+          "peer validation",
+          "early research"
+        ],
+        "recommended_action": "nurture"
+      }
+    },
+    "careers-secondary": {
+      "passed": true,
+      "checks": {
+        "action": true,
+        "grounded": true,
+        "includes": true,
+        "excludes": true,
+        "numbers": true
+      },
+      "output": {
+        "summary": "Relecloud Systems is visiting 2.0x more than usual, focused on pricing evaluation, job seeking, technical evaluation (5 pricing views, 18 sessions in 7 days).",
+        "keywords": [
+          "pricing evaluation",
+          "job seeking",
+          "technical evaluation"
+        ],
+        "recommended_action": "sales_outreach"
+      }
+    }
+  }
+}
