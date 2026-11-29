@@ -5,15 +5,21 @@ on:
   pull_request:
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install ruff==0.8.4
+      - run: ruff check .
+
   test:
     runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:16-alpine
-        env:
-          POSTGRES_USER: acct
-          POSTGRES_PASSWORD: acct
-          POSTGRES_DB: acctsignal
+        env: { POSTGRES_USER: acct, POSTGRES_PASSWORD: acct, POSTGRES_DB: acctsignal }
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U acct -d acctsignal"
@@ -25,16 +31,35 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
       - run: pip install -r requirements.txt
-      - name: Unit + end-to-end tests
+      - name: Unit + end-to-end tests (includes the support-ticket triage set)
         run: pytest -q
       - name: Summary eval gate (fails on any regression vs evals/baseline.json)
         run: python evals/run_eval.py
+      - name: Score calibration gate (precision/recall vs ground truth over 5 seeds)
+        run: python evals/score_calibration.py --seeds 5 --min-precision 0.95 --min-recall 0.95
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: eval-report, path: evals/report.json }
+        with:
+          name: eval-reports
+          path: |
+            evals/report.json
+            evals/calibration_report.json
 
-  dag-check:
+  dag:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: acct, POSTGRES_PASSWORD: acct, POSTGRES_DB: acctsignal }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U acct -d acctsignal"
+          --health-interval 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://acct:acct@localhost:5432/acctsignal
+      PYTHONPATH: ${{ github.workspace }}
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/dags
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -44,12 +69,42 @@ jobs:
           pip install "apache-airflow==2.10.5" psycopg[binary]==3.2.3 \
             --constraint https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.12.txt
       - name: DAG imports cleanly
-        env: { PYTHONPATH: "${{ github.workspace }}", AIRFLOW__CORE__LOAD_EXAMPLES: "false" }
         run: |
           python -c "
           from airflow.models import DagBag
           b = DagBag(dag_folder='dags', include_examples=False)
           assert not b.import_errors, b.import_errors
-          assert 'acctsignal_daily' in b.dags
           print('tasks:', [t.task_id for t in b.dags['acctsignal_daily'].tasks])
           "
+      - name: Run the DAG end to end against Postgres
+        run: |
+          airflow db migrate > /dev/null
+          python -m acctsignal.pipeline backfill --days 27 --end 2026-11-28
+          timeout 600 airflow dags test acctsignal_daily 2026-11-29
+          python -c "
+          import psycopg
+          with psycopg.connect('$DATABASE_URL') as c:
+              rows = c.execute(\"SELECT step, status FROM pipeline_runs WHERE day = '2026-11-29'\").fetchall()
+          print(rows)
+          assert {s for s, st in rows if st == 'success'} >= {'ingest', 'resolve', 'quality_gate', 'attribution_audit', 'score', 'similarity'}
+          "
+
+  image:
+    # Continuous delivery: every green push to main publishes the API image to GHCR.
+    needs: [lint, test, dag]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name must be lowercase
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/acctsignal" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}

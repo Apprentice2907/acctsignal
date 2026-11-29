@@ -57,9 +57,15 @@ class IpResolver:
         self._ranges = rows
         self._starts = [r.start for r in rows]
 
+    def ranges_for(self, domain: str) -> list[dict]:
+        """Registered ranges for a company domain (for the domain audit)."""
+        return [{"cidr": str(ipaddress.ip_network((r.start, r.prefixlen))), "asn": r.asn,
+                 "company_name": r.company_name}
+                for r in self._ranges if r.company_domain == domain]
+
     @staticmethod
     def _check_no_overlap(rows: list[_Range]) -> None:
-        for a, b in zip(rows, rows[1:]):
+        for a, b in zip(rows, rows[1:], strict=False):
             if b.start <= a.end:
                 raise ValueError(f"overlapping ranges: {a} / {b}")
 

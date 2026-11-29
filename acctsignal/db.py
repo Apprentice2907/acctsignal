@@ -15,7 +15,11 @@ def connect(url: str = DATABASE_URL):
 
 
 def init_schema(conn) -> None:
+    """Create or migrate tables, then commit. DDL takes strong locks (ALTER TABLE takes an
+    ACCESS EXCLUSIVE lock even when the column already exists), so holding them in an open
+    transaction would block every other connection, including the run logger."""
     conn.execute((SQL_DIR / "schema.sql").read_text(encoding="utf-8"))
+    conn.commit()
 
 
 def sql(name: str) -> str:

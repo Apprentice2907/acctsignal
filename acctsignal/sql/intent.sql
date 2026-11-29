@@ -67,10 +67,11 @@ SELECT s.company_domain,
        coalesce(t.top_topics, ARRAY[]::text[]) AS top_topics
 FROM scored s
 CROSS JOIN LATERAL (
+    -- v2 (see scoring.py): surge above normal, pricing share of views, session breadth.
     SELECT round(100 * (
-               0.5 * least(coalesce(s.surge_ratio, 0) / 3.0, 1)
-             + 0.3 * least(s.pricing_7d / 10.0, 1)
-             + 0.2 * least(s.sessions_7d / 30.0, 1)
+               0.5 * greatest(0, least((coalesce(s.surge_ratio, 0) - 1) / 2.0, 1))
+             + 0.3 * least(coalesce(s.pricing_7d::numeric / nullif(s.visits_7d, 0), 0) / 0.3, 1)
+             + 0.2 * least(s.sessions_7d / 50.0, 1)
            ))::int AS intent_score
 ) sc
 LEFT JOIN topics t USING (company_domain)

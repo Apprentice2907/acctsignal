@@ -1,0 +1,11 @@
+{"id": "vpn-visitor", "ip": "203.0.113.200", "ticket": "Our prospect visited yesterday but isn't in the dashboard.", "expected_root_cause": "vpn_or_hosting"}
+{"id": "cloud-egress", "ip": "203.0.113.10", "ticket": "Traffic from our AWS office proxy isn't credited to us.", "expected_root_cause": "vpn_or_hosting"}
+{"id": "home-worker", "ip": "192.0.2.10", "ticket": "Our CEO browsed from home and nothing shows up.", "expected_root_cause": "consumer_isp"}
+{"id": "unregistered-range", "ip": "198.51.100.7", "ticket": "We just opened a new office and none of its visits appear.", "expected_root_cause": "unknown_range"}
+{"id": "scraper-in-block", "ip": "198.18.12.250", "ticket": "Coho's numbers are far lower than their server logs.", "expected_root_cause": "bot_filtered"}
+{"id": "uptime-monitor", "ip": "198.18.14.185", "ticket": "Margie's Travel shows hundreds of pricing hits in our logs but no intent.", "expected_root_cause": "bot_filtered"}
+{"id": "headless-test", "ip": "198.18.2.1", "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 HeadlessChrome/131.0", "ticket": "Our QA team's visits aren't counted.", "expected_root_cause": "bot_user_agent"}
+{"id": "shared-proxy", "ip": "198.18.4.77", "ticket": "Tailspin says they never visited your pricing page, but sales called them.", "expected_root_cause": "attribution_suspect"}
+{"id": "quiet-ip", "ip": "198.18.20.250", "ticket": "Relecloud's IP 198.18.20.250 never shows up.", "expected_root_cause": "not_seen"}
+{"id": "working-as-intended", "ip": "198.18.2.1", "ticket": "Is Contoso's visitor actually counted?", "expected_root_cause": "counted"}
+{"id": "legit-coho-visitor", "ip": "198.18.12.163", "ticket": "Is this Coho visitor counted, or eaten by the scraper filter?", "expected_root_cause": "counted"}

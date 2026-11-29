@@ -1,40 +1,63 @@
 # AcctSignal
 
-Identify which companies visit a website, filter out bot noise, and score each account's
-buying intent: a small, end-to-end version of B2B account identification.
+[![ci](https://github.com/Apprentice2907/acctsignal/actions/workflows/ci.yml/badge.svg)](https://github.com/Apprentice2907/acctsignal/actions/workflows/ci.yml)
+
+Work out which companies are visiting a website, throw away bot noise, catch wrong
+attributions before a customer reports them, and score each account's buying intent.
+A small, end-to-end, tested version of B2B account identification.
+
+## Results
+
+| | |
+|---|---|
+| **Intent score precision** (accounts sent to sales that really are in market) | **v1 56% → v2 100%**, recall 100%, measured over 5 seeds against ground truth ([calibration](#how-the-score-was-calibrated)) |
+| **Support tickets diagnosed automatically** | **11 / 11** labelled tickets get the right root cause and a suggested fix ([`evals/tickets.jsonl`](evals/tickets.jsonl)) |
+| **Summary eval** | 19 / 19 hand-labelled cases, CI fails on any regression |
+| **Throughput** (one laptop, one core) | 232k events/s ingest with `COPY` (3.3× faster than `executemany`), 33k events/s resolve + bot filter |
+| **Tests** | 43 (unit + end-to-end on real Postgres), plus the Airflow DAG run end to end in CI |
+
+All data is synthetic, so the generator knows the truth: which accounts are really
+buying, which traffic is a bot and which attribution is wrong. That is what makes the
+numbers above measurable.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    G[Traffic generator<br/>humans, crawlers,<br/>VPNs, scrapers] --> R[(raw_events)]
-    R --> X[Resolve IP to company<br/>+ bot filter]
+    G[Traffic generator<br/>buyers, crawlers, VPNs,<br/>scraper, uptime monitor,<br/>shared proxy] --> R[(raw_events)]
+    R --> X[Resolve IP to company<br/>+ 4 bot rules]
     X --> E[(resolved_events)]
     E --> Q{Quality gate}
-    Q -- fail --> STOP[Run fails,<br/>no scores published]
-    Q -- pass --> S[intent.sql<br/>window functions]
+    Q -- fail --> STOP[Run fails,<br/>yesterday's scores stay up]
+    Q -- pass --> AU[Attribution audit<br/>attribution_alerts]
+    AU --> S[intent.sql<br/>window functions]
     S --> SUM[Summarizer]
-    SUM --> A[(account_intent)]
-    A --> API[FastAPI<br/>/accounts /identify /diagnose]
-    SUM -. scored by .-> EV[Eval harness<br/>CI regression gate]
+    SUM --> A[(account_intent<br/>+ history)]
+    A --> SIM[similarity.sql<br/>lookalike accounts]
+    A --> API[FastAPI + dashboard<br/>/diagnose /audit /accounts]
+    SUM -. scored by .-> EV[Eval + calibration<br/>CI gates]
 ```
 
-Orchestrated as an Airflow DAG (`ingest → resolve → quality_gate → score`), stored in
-Postgres, served with FastAPI, tested end to end in GitHub Actions.
+Orchestrated as an Airflow DAG (`ingest → resolve → quality_gate → attribution_audit →
+score → similarity`). Every step is written to a `pipeline_runs` table that `/health`
+and the dashboard read. Stored in Postgres, served with FastAPI, and released through
+GitHub Actions: lint → tests → eval gates → real DAG run → container image to GHCR.
 
 ## What it does
 
-| Piece | File | What it shows |
+| Piece | Where | What it shows |
 |---|---|---|
-| IP → company | `acctsignal/resolve.py` | Sorted CIDR table + binary search. **Misattribution guard:** VPN / cloud egress IPs are never credited to a company. |
-| Bot filter | `acctsignal/bots.py` | Three rules with reason codes: UA signature, datacenter IP, sliding-window burst rate. The burst rule catches a scraper that fakes a browser UA from inside a real company's network. |
-| Intent score | `acctsignal/sql/intent.sql` | `RANGE` window over 7 days vs a 28-day baseline (`surge_ratio`), `FILTER` aggregates, `dense_rank`, top-3 topics per account, stale-window handling. |
-| Quality gate | `pipeline.check_quality` | Fails the run on missing rows, a bot rate outside 2–60%, inconsistent reason codes, or hosting IPs attributed to a company. |
-| Idempotency | `pipeline.py` | Every step deletes its day before writing, so retries and backfills never double-count (tested). |
-| Self-service triage | `GET /diagnose` | Answers "why isn't this visitor showing up?" with the resolution, bot verdict and history, without an engineer reading logs. |
-| Eval harness | `evals/` | 16 hand-labelled cases. Checks action, keyword grounding (no invented topics), required/forbidden phrases, and that numbers match the data. CI fails if any case that passed before now fails. |
-
-All data is synthetic: company names are Microsoft's fictional sample companies, IPs come
-from ranges reserved for testing (`198.18.0.0/15`, `203.0.113.0/24`, `192.0.2.0/24`), and
-domains end in `.example`.
+| IP → company | [`resolve.py`](acctsignal/resolve.py) | Sorted CIDR table + binary search (377k lookups/s). **Misattribution guard:** VPN / cloud egress IPs are never credited to a company. |
+| Bot filter | [`bots.py`](acctsignal/bots.py) | Four rules with reason codes: UA signature, datacenter IP, sliding-window burst rate, and **machine cadence** (catches an uptime monitor with a real browser UA polling `/pricing` every 5 minutes, which would otherwise look like 288 pricing views a day). |
+| Attribution audit | [`attribution_audit.sql`](acctsignal/sql/attribution_audit.sql) | Flags accounts whose numbers are probably wrong before anyone complains. `single_ip_dominance`: one IP carries 70% of an account's human traffic (a shared proxy), so the account is **quarantined** as `verify_attribution` instead of going to sales. `high_bot_share`: explains in advance why a customer's counts look lower than their logs. |
+| Intent score | [`intent.sql`](acctsignal/sql/intent.sql) | `RANGE` window over 7 days against a 28-day baseline (`surge_ratio`), `FILTER` aggregates, `dense_rank`, top-3 topics per account, stale-window handling. The formula is calibrated against ground truth (below). |
+| Lookalikes | [`similarity.sql`](acctsignal/sql/similarity.sql) | Cosine similarity of each account's topic mix as a self-join in SQL. Every in-market account's top-3 lookalikes are the other in-market accounts (tested). |
+| Quality gate | `pipeline.check_quality` | Fails the run on missing rows, an implausible bot rate, inconsistent reason codes, or hosting IPs attributed to a company. |
+| Idempotency + run log | [`pipeline.py`](acctsignal/pipeline.py) | Every step deletes its day before writing (tested). Every step is logged with rows, duration and error, on its own connection, so a failure is recorded even after its transaction rolls back. |
+| Ticket triage | `GET /diagnose`, [`triage.py`](acctsignal/triage.py) | Turns "why isn't this visitor showing up?" into one of 9 root-cause codes with a fix: `vpn_or_hosting`, `bot_filtered`, `attribution_suspect`, `not_seen`, … Checked against a labelled ticket set in CI. |
+| Domain audit | `GET /audit/{domain}` | Self-service: registered ranges, traffic, bot share by reason, top IPs with share of human traffic, alerts, and a plain-language verdict. |
+| Eval harness | [`evals/`](evals/) | 19 hand-labelled cases. Checks action, keyword grounding (no invented topics), keyword relevance, required/forbidden phrases, and that numbers match the data. Fails on any case that passed before. Any summarizer, including a model-backed one, plugs in with `--summarizer module:function`. |
+| Dashboard | `GET /` | Ranked accounts, score trend, lookalikes, alerts and pipeline freshness. |
 
 ## Run it (Windows PowerShell)
 
@@ -45,58 +68,96 @@ docker compose up -d postgres          # Postgres on localhost:5433
 .venv\Scripts\uvicorn api.main:app --reload
 ```
 
-Then open <http://localhost:8000/docs> and try:
+Open <http://localhost:8000> for the dashboard and <http://localhost:8000/docs> for the API. Try:
 
-- `/accounts`: ranked accounts with summaries
-- `/identify?ip=198.18.2.40`: Contoso Health
-- `/diagnose?ip=203.0.113.10`: a VPN IP, explained and not counted
+- `/diagnose?ip=203.0.113.200`: a VPN visitor, explained, with a fix
+- `/diagnose?ip=198.18.4.77`: the shared proxy, flagged as `attribution_suspect`
+- `/audit/tailspin.example`: the domain audit that catches it
+- `/accounts/litware.example/similar`: lookalike accounts
 
 **Airflow:** run `docker compose up -d airflow`, open <http://localhost:8080> (the
 password is printed in `docker compose logs airflow`) and trigger `acctsignal_daily`.
-Run the backfill first so the 28-day window has history.
 
-**Tests and eval:**
+**Tests, evals, benchmark:**
 
 ```powershell
-$env:DATABASE_URL="postgresql://acct:acct@localhost:5433/acctsignal"; .venv\Scripts\python -m pytest -q
+$env:DATABASE_URL="postgresql://acct:acct@localhost:5433/acctsignal"
+.venv\Scripts\python -m pytest -q
 .venv\Scripts\python evals\run_eval.py
+.venv\Scripts\python evals\score_calibration.py --seeds 5
+.venv\Scripts\python bench\benchmark.py --scale 100
 ```
 
 Without `DATABASE_URL`, the end-to-end tests are skipped and the unit tests still run.
+Operating it (failed gate, stale data, a wrong-company ticket) is covered in [RUNBOOK.md](RUNBOOK.md).
 
-## The eval gate
+## How the score was calibrated
+
+The first score (v1) looked right on the default data: the four real buyers ranked
+1–4. But it also sent **3 of 7** "sales_outreach" accounts to sales that were just busy
+accounts behaving normally. v1 gave credit for a surge ratio of 1.0 (normal) and capped
+pricing views at 10, so any large account passed the threshold.
+
+[`evals/score_calibration.py`](evals/score_calibration.py) runs the full pipeline for
+several random seeds in a scratch schema and measures precision and recall against the
+generator's ground truth. Across 12 seeds, every v1 false positive had a surge below
+1.8, and every real buyer had a pricing share above 29%. v2 follows from that:
 
 ```
-16 cases, pass rate 94%
-  action    94%
-  grounded  100%
-  ...
-  FAIL steady-evaluator: ['action']
-gate: passed
+0.5 · clamp((surge − 1) / 2)       normal traffic earns nothing
+0.3 · clamp(pricing_share / 0.3)   share of attention, not raw volume
+0.2 · clamp(sessions / 50)         breadth of the buying group
 ```
 
-`steady-evaluator` is a **known, documented miss**. An account with 8 pricing views in a
-week but no traffic surge is a real buyer, but the score formula weights surge most, so
-it lands on `nurture`. It stays in the set so a fix shows up as a measured improvement:
-run `--update-baseline` to accept it. Any summarizer, including a model-backed one, can be
-plugged in with `--summarizer module:function` and must clear the same gate before it
-ships.
+| | precision | recall |
+|---|---|---|
+| v1 | 56% | 100% |
+| v2 | **100%** | **100%** |
+
+The weakest real buyer scores 80 and the strongest noise account 35, so the threshold
+of 50 has a wide margin. CI re-runs this on every push and fails if precision or
+recall drops below 95%. The SQL and Python versions of the formula are tested to agree
+exactly.
+
+The old eval case `steady-evaluator` (steady pricing views, no surge, labelled
+`sales_outreach`) was relabelled `nurture`, because the calibration showed that pattern
+*is* the v1 false positive. The gate confirmed no other case changed.
+
+**Honest limit:** synthetic buyers are easier to separate than real ones. On real
+traffic the same script would run against closed-won opportunities as labels.
+
+## Bugs the tests caught
+
+- **Cross-connection deadlock (found by running the DAG end to end).** A DAG task ran
+  `init_schema()` and then logged the step on a second connection. Postgres takes
+  `ACCESS EXCLUSIVE` for `ALTER TABLE … ADD COLUMN IF NOT EXISTS` even when the column
+  already exists, so the uncommitted DDL blocked the log insert forever. Postgres can't
+  detect that kind of deadlock, because the client holds one side. Fixed: `init_schema`
+  commits, and the logger runs with `lock_timeout` so logging can never hang a run.
+  There is a regression test.
+- **Float vs `NUMERIC` rounding.** `test_sql_score_matches_python` failed with 64 vs 63:
+  Python's 63.4999… against Postgres's exact 63.5. The Python mirror now uses `Decimal`.
+- **Airflow reserves `ds`.** The first real DAG run failed because a task argument was
+  named `ds`. An import check alone would not have caught it, which is why CI now runs
+  the DAG end to end.
 
 ## Design decisions worth discussing
 
 - **Why not attribute VPN traffic?** A cloud egress IP is shared by thousands of unrelated
   users. Crediting it to whoever owns the ASN is the most common source of
   wrong-company tickets.
+- **Why quarantine instead of drop?** A shared-proxy alert might be wrong too. The
+  account keeps its score, but its action becomes `verify_attribution`, so a human
+  decides before sales calls.
 - **Why a quality gate instead of alerts?** Publishing a wrong intent score to sales costs
-  more than a late one. Airflow retries twice, then the run fails visibly.
+  more than a late one. Airflow retries twice, then the run fails visibly and
+  yesterday's scores stay published. `/health` reports `stale` after 36 hours.
 - **Why both SQL and Python scoring?** SQL does the work at warehouse scale; the Python
-  mirror makes the formula unit-testable. `test_sql_score_matches_python` caught a real
-  bug: float rounding (63.4999 → 63) disagreed with Postgres `NUMERIC` (63.5 → 64), so the
-  mirror now uses `Decimal`.
+  mirror makes the formula unit-testable and drives the eval and calibration.
 
 ## Next steps
 
 - Load the real [ip2asn](https://iptoasn.com/) dataset (same CSV shape as `data/ip_ranges.csv`).
-- Move `intent.sql` to BigQuery or Snowflake (it is standard SQL apart from `FILTER`).
-- Fix `steady-evaluator`: add a pricing-depth term to the score and re-baseline.
-- Deploy the API to Cloud Run with a managed Postgres.
+- Move `intent.sql` and `similarity.sql` to BigQuery or Snowflake (standard SQL apart from `FILTER`).
+- Partition `raw_events` by day and move resolution to Spark for billions of events.
+- Deploy the published GHCR image to Cloud Run with Cloud SQL.

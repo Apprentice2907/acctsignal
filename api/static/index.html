@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AcctSignal</title>
+<style>
+  :root { --bg:#f7f7f5; --panel:#fff; --ink:#1d1d1b; --muted:#6b6b66; --line:#e4e4df;
+          --good:#1f7a4d; --warn:#a15c00; --bad:#b42318; --accent:#2f5bd3; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141413; --panel:#1e1e1c; --ink:#ececea; --muted:#9a9a94; --line:#2f2f2c;
+            --good:#4cc38a; --warn:#f0a43a; --bad:#f0716a; --accent:#7c9cf5; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  header { padding:20px 24px 8px; display:flex; flex-wrap:wrap; gap:12px; align-items:baseline; }
+  h1 { font-size:20px; margin:0; letter-spacing:-.01em; }
+  .sub { color:var(--muted); }
+  main { padding:8px 24px 32px; display:grid; gap:16px; grid-template-columns:2fr 1fr; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; padding:8px 16px 24px; } header { padding:16px; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; min-width:0; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 10px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-weight:600; color:var(--muted); font-size:12px; }
+  td.num { font-variant-numeric:tabular-nums; text-align:right; }
+  tr.row { cursor:pointer; } tr.row:hover td { background:color-mix(in srgb, var(--accent) 7%, transparent); }
+  tr.sel td { background:color-mix(in srgb, var(--accent) 12%, transparent); }
+  .scroll { overflow-x:auto; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; white-space:nowrap;
+          border:1px solid currentColor; }
+  .sales_outreach { color:var(--good); } .nurture { color:var(--accent); }
+  .monitor { color:var(--muted); } .verify_attribution { color:var(--bad); }
+  .bar { height:6px; border-radius:3px; background:var(--line); width:80px; display:inline-block; vertical-align:middle; margin-left:6px; }
+  .bar i { display:block; height:100%; border-radius:3px; background:var(--accent); }
+  .alert { border-left:3px solid var(--warn); padding:6px 10px; margin:0 0 8px; }
+  .alert.warn { border-color:var(--bad); }
+  .alert b { display:block; }
+  .muted { color:var(--muted); }
+  .status { font-weight:600; } .status.ok { color:var(--good); } .status.stale, .status.no_data { color:var(--bad); }
+  svg { display:block; width:100%; height:60px; }
+  ul.sim { list-style:none; margin:0; padding:0; } ul.sim li { padding:4px 0; display:flex; justify-content:space-between; gap:8px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>AcctSignal</h1>
+  <span class="sub">Which companies are in market, and how sure we are.</span>
+  <span class="sub" id="health">checking pipeline…</span>
+  <span class="sub"><a href="/docs">API docs</a></span>
+</header>
+<main>
+  <section>
+    <h2>Accounts by intent</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>#</th><th>Account</th><th class="num">Score</th><th class="num">Surge</th>
+        <th>Action</th><th>Summary</th></tr></thead>
+      <tbody id="accounts"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+    </table></div>
+  </section>
+  <div style="display:grid; gap:16px; align-content:start; min-width:0">
+    <section>
+      <h2 id="detail-title">Account detail</h2>
+      <div id="detail" class="muted">Select an account to see its score trend and lookalikes.</div>
+    </section>
+    <section>
+      <h2>Attribution alerts</h2>
+      <div id="alerts" class="muted">Loading…</div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const get = (u) => fetch(u).then(r => r.ok ? r.json() : Promise.reject(r.status));
+
+get("/health").then(h => {
+  $("health").innerHTML = `pipeline: <span class="status ${esc(h.status)}">${esc(h.status)}</span>` +
+    (h.last_scored_day ? ` · scored ${esc(h.last_scored_day)}` : "") +
+    (h.failed_steps_24h ? ` · <span class="status stale">${h.failed_steps_24h} failed steps</span>` : "");
+}).catch(() => $("health").textContent = "pipeline: unreachable");
+
+get("/accounts?limit=50").then(rows => {
+  $("accounts").innerHTML = rows.map(r => `
+    <tr class="row" data-d="${esc(r.company_domain)}" data-n="${esc(r.company_name)}">
+      <td class="num">${r.intent_rank}</td>
+      <td><b>${esc(r.company_name)}</b><br><span class="muted">${esc(r.company_domain)}</span></td>
+      <td class="num">${r.intent_score}<span class="bar"><i style="width:${r.intent_score}%"></i></span></td>
+      <td class="num">${r.surge_ratio ?? "–"}×</td>
+      <td><span class="pill ${esc(r.recommended_action)}">${esc(r.recommended_action).replace("_", " ")}</span></td>
+      <td>${esc(r.summary)}</td>
+    </tr>`).join("");
+  document.querySelectorAll("tr.row").forEach(tr => tr.onclick = () => select(tr));
+}).catch(() => $("accounts").innerHTML = `<tr><td colspan="6">No scores yet. Run the backfill first.</td></tr>`);
+
+get("/alerts").then(rows => {
+  $("alerts").innerHTML = rows.length ? rows.map(a => `
+    <div class="alert ${esc(a.severity)}"><b>${esc(a.company_name)} · ${esc(a.alert).replaceAll("_", " ")}</b>
+    <span class="muted">${esc(a.detail)}</span></div>`).join("") : "No alerts in the latest run.";
+}).catch(() => $("alerts").textContent = "Could not load alerts.");
+
+function spark(points) {
+  if (points.length < 2) return "";
+  const w = 300, h = 60, xs = (i) => i * (w - 8) / (points.length - 1) + 4, ys = (v) => h - 4 - v * (h - 8) / 100;
+  const d = points.map((p, i) => `${i ? "L" : "M"}${xs(i).toFixed(1)},${ys(p.intent_score).toFixed(1)}`).join(" ");
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="score trend">
+    <line x1="0" x2="${w}" y1="${ys(50)}" y2="${ys(50)}" stroke="currentColor" stroke-opacity=".25" stroke-dasharray="3 3"/>
+    <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2"/></svg>`;
+}
+
+async function select(tr) {
+  document.querySelectorAll("tr.sel").forEach(x => x.classList.remove("sel"));
+  tr.classList.add("sel");
+  const d = tr.dataset.d;
+  $("detail-title").textContent = tr.dataset.n;
+  $("detail").innerHTML = "Loading…";
+  const [hist, sim] = await Promise.all([get(`/accounts/${d}/history`).catch(() => []),
+                                         get(`/accounts/${d}/similar`).catch(() => [])]);
+  $("detail").innerHTML = `
+    <div class="muted">Score, last ${hist.length} runs (dashed line = in-market threshold)</div>
+    ${spark(hist)}
+    <div class="muted" style="margin-top:10px">Behaves most like</div>
+    <ul class="sim">${sim.map(s => `<li><span>${esc(s.company_name ?? s.similar_domain)}</span>
+      <span class="muted">${(+s.cosine).toFixed(2)} · score ${s.intent_score ?? "–"}</span></li>`).join("")}</ul>
+    <div style="margin-top:10px"><a href="/audit/${encodeURIComponent(d)}">Domain audit (JSON)</a></div>`;
+}
+</script>
+</body>
+</html>

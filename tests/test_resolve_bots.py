@@ -55,3 +55,36 @@ def test_generator_is_deterministic_and_mixed():
         reasons.add(bots.classify(e, R.resolve(e["ip"]).kind, bursty))
     # Every bot rule fires on a normal day, and most traffic is human.
     assert {"ua_signature", "datacenter_ip", "burst_rate", None} <= reasons
+
+
+def test_machine_cadence_catches_monitors_not_humans():
+    t0 = datetime(2026, 11, 29, 0)
+    monitor = [{"session_id": "m", "ts": t0 + timedelta(minutes=5 * i)} for i in range(30)]
+    # A long human session: irregular gaps between 15 s and 4 min.
+    gaps = [15, 200, 40, 90, 240, 30, 75, 160, 20, 110] * 3
+    human, t = [], t0
+    for g in gaps:
+        t += timedelta(seconds=g)
+        human.append({"session_id": "h", "ts": t})
+    short = [{"session_id": "s", "ts": t0 + timedelta(minutes=i)} for i in range(5)]
+    assert bots.cadence_sessions(monitor + human + short) == {"m"}
+
+
+def test_every_bot_rule_fires_on_generated_day():
+    day = generate_day(date(2026, 11, 29))
+    bursty, cadenced = bots.burst_sessions(day), bots.cadence_sessions(day)
+    reasons = {bots.classify(e, R.resolve(e["ip"]).kind, bursty, cadenced) for e in day}
+    assert reasons == {"ua_signature", "datacenter_ip", "burst_rate", "machine_cadence", None}
+
+
+def test_scale_multiplies_volume_deterministically():
+    d = date(2026, 11, 29)
+    small, big = generate_day(d), generate_day(d, scale=5)
+    assert len(big) > 3 * len(small)
+    assert big == generate_day(d, scale=5)
+
+
+def test_ranges_for_domain():
+    assert R.ranges_for("contoso-health.example") == [
+        {"cidr": "198.18.2.0/24", "asn": 64602, "company_name": "Contoso Health"}]
+    assert R.ranges_for("nope.example") == []

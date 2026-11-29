@@ -5,3 +5,5 @@ __pycache__/
 evals/report.json
 logs/
 airflow.db
+evals/calibration_report.json
+.ruff_cache/

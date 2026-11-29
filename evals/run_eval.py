@@ -11,6 +11,8 @@ Checks per case:
   includes      summary contains each must_include phrase
   excludes      summary contains no must_not_include phrase
   numbers       any "N pricing views" / "N sessions" in the summary match the data
+  relevant      the keyword for the account's leading topic is present (keyword recall:
+                a grounded but irrelevant keyword list still fails)
 
 Gate: fails if any case that passed in baseline.json now fails, or if the case
 pass rate drops below the baseline rate. New passes are fine; accept them with
@@ -33,14 +35,14 @@ from acctsignal.scoring import intent_score  # noqa: E402
 from acctsignal.summarize import KEYWORDS  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-CHECKS = ("action", "grounded", "includes", "excludes", "numbers")
+CHECKS = ("action", "grounded", "includes", "excludes", "numbers", "relevant")
 
 
 def load_cases(path: Path) -> list[dict]:
     cases = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     for c in cases:  # the eval set itself must be consistent with the scoring formula
         s = c["signals"]
-        want = intent_score(s["surge_ratio"], s["pricing_7d"], s["sessions_7d"])
+        want = intent_score(s["surge_ratio"], s["pricing_7d"], s["sessions_7d"], s["visits_7d"])
         if want != s["intent_score"]:
             raise SystemExit(f"case {c['id']}: intent_score {s['intent_score']} != formula {want}")
     return cases
@@ -56,12 +58,14 @@ def score_case(case: dict, out: dict) -> dict[str, bool]:
         for m in re.finditer(pattern, summary):
             numbers_ok &= int(m.group(1)) == s[field]
 
+    lead = next((t for t in s["top_topics"] if t in KEYWORDS), None)
     return {
         "action": out["recommended_action"] == exp["action"],
         "grounded": all(k in allowed for k in out["keywords"]),
         "includes": all(p.lower() in summary for p in exp["must_include"]),
         "excludes": not any(p.lower() in summary for p in exp["must_not_include"]),
         "numbers": numbers_ok,
+        "relevant": lead is None or KEYWORDS[lead] in out["keywords"],
     }
 
 
