@@ -20,7 +20,7 @@ dashboard. The API image is also published at `ghcr.io/apprentice2907/acctsignal
 | **Support tickets diagnosed automatically** | **11 / 11** labelled tickets get the right root cause and a suggested fix ([`evals/tickets.jsonl`](evals/tickets.jsonl)) |
 | **Summary eval** | 19 / 19 hand-labelled cases, CI fails on any regression |
 | **Throughput** (one laptop, one core) | 232k events/s ingest with `COPY` (3.3× faster than `executemany`), 33k events/s resolve + bot filter |
-| **Tests** | 44 (unit + end-to-end on real Postgres), plus the Airflow DAG run end to end in CI |
+| **Tests** | 51 (unit + end-to-end on real Postgres), plus the Airflow DAG run end to end in CI |
 
 All data is synthetic, so the generator knows the truth: which accounts are really
 buying, which traffic is a bot and which attribution is wrong. That is what makes the
@@ -138,6 +138,32 @@ The old eval case `steady-evaluator` (steady pricing views, no surge, labelled
 traffic the same script would run against closed-won opportunities as labels.
 
 ## Bugs the tests caught
+
+A hostile-tester pass (bad input, a fresh machine, an empty database, the database
+down, phone-width screens) found 14 bugs. Each is fixed and has a regression test.
+The ones worth talking about:
+
+- **A migration that could take the API down.** Every run executed `ALTER TABLE …
+  ADD COLUMN IF NOT EXISTS`, which needs an exclusive lock even when there is nothing to
+  add. It queued behind any open read and, while queued, blocked every later reader.
+  Migrations are now versioned (`schema_version`), run only when out of date, and use
+  `lock_timeout` so they fail fast.
+- **Live events deleted by the nightly batch.** The batch replaced a day's raw events,
+  including the ones that arrived through `POST /events`. `raw_events` now records its
+  `source`, so the batch only replaces its own rows and re-resolves the live ones with
+  the full-day bot rules.
+- **Real URLs never scored.** Topics matched exact paths only, so `/pricing/`,
+  `/pricing?utm_source=ad` and `https://site/pricing` all counted as "other", and live
+  traffic would never have produced intent. URLs are now normalised and matched by section.
+- **IPv6 collided with IPv4.** `::198.18.2.40` resolved to Contoso because both
+  addresses have the same integer value, while the genuinely IPv4 `::ffff:198.18.2.40`
+  did not. Each IP version now has its own range table.
+- Also fixed: a CUBOT phone flagged as a bot, case-sensitive domains, duplicate
+  `event_id`s within one request, events from the year 1900 or the future, empty fields,
+  a bare 500 when the database is down or empty, `--days 0` silently doing nothing, and a
+  dashboard that squeezed into one-word lines on phones.
+
+Earlier, while building it:
 
 - **Cross-connection deadlock (found by running the DAG end to end).** A DAG task ran
   `init_schema()` and then logged the step on a second connection. Postgres takes

@@ -21,6 +21,7 @@ import ipaddress
 import random
 import uuid
 from datetime import date, datetime, time, timedelta
+from urllib.parse import urlsplit
 
 COMPANY_BLOCKS = [f"198.18.{i}.0/24" for i in range(1, 21)]
 IN_MARKET = {  # ground truth for scoring evaluation
@@ -43,6 +44,10 @@ PAGES = {
     "careers": ["/careers", "/careers/engineering"],
 }
 TOPIC_BY_PATH = {p: t for t, paths in PAGES.items() for p in paths}
+# Section prefixes, so /docs/api/v2/auth or /blog/any-new-post still get a topic.
+TOPIC_PREFIXES = [("/pricing", "pricing"), ("/demo", "pricing"), ("/integrations", "integrations"),
+                  ("/customers", "case_studies"), ("/docs", "docs"), ("/blog", "blog"),
+                  ("/careers", "careers")]
 
 BROWSER_UA = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
@@ -58,7 +63,15 @@ BOT_UA = [
 
 
 def topic_for(url: str) -> str:
-    return TOPIC_BY_PATH.get(url, "other")
+    """Topic of a page view. Accepts what trackers actually send: full URLs, query
+    strings, fragments, trailing slashes and mixed case."""
+    path = urlsplit(url.strip()).path.lower().rstrip("/") or "/"
+    if path in TOPIC_BY_PATH:
+        return TOPIC_BY_PATH[path]
+    for prefix, topic in TOPIC_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            return topic
+    return "other"
 
 
 def _rand_ip(rng: random.Random, cidr: str) -> str:

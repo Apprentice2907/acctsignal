@@ -6,8 +6,10 @@ CREATE TABLE IF NOT EXISTS raw_events (
     ip          TEXT NOT NULL,
     user_agent  TEXT,
     url         TEXT NOT NULL,
-    session_id  TEXT NOT NULL
+    session_id  TEXT NOT NULL,
+    source      TEXT NOT NULL DEFAULT 'batch'     -- batch | live (POST /events)
 );
+ALTER TABLE raw_events ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'batch';
 CREATE INDEX IF NOT EXISTS raw_events_day ON raw_events (day);
 
 -- Same events after bot filtering and IP -> company resolution.

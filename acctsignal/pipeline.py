@@ -70,7 +70,9 @@ def tracked(day: date, step: str, url: str = DATABASE_URL):
 def ingest(conn, day: date, anchor: date | None = None, seed: int = 7, scale: int = 1) -> int:
     events = generate_day(day, anchor=anchor, seed=seed, scale=scale)
     with conn.cursor() as cur:
-        cur.execute("DELETE FROM raw_events WHERE day = %s", (day,))
+        # Replace only this loader's rows. Events that arrived live via POST /events stay,
+        # and resolve_day() re-resolves them with the full-day session rules.
+        cur.execute("DELETE FROM raw_events WHERE day = %s AND source = 'batch'", (day,))
         with cur.copy(f"COPY raw_events ({', '.join(RAW_COLS)}) FROM STDIN") as cp:
             for e in events:
                 cp.write_row(tuple(e[c] for c in RAW_COLS))
@@ -235,16 +237,23 @@ def backfill(days: int, end: date, seed: int = 7, url: str = DATABASE_URL) -> No
         run_day(d, anchor=end, score=(i < 7), seed=seed, url=url)
 
 
-def main() -> None:
+def _days(value: str) -> int:
+    n = int(value)
+    if not 1 <= n <= 365:
+        raise argparse.ArgumentTypeError("must be between 1 and 365")
+    return n
+
+
+def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     p = argparse.ArgumentParser(prog="acctsignal.pipeline")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--day", type=date.fromisoformat, default=date.today())
     b = sub.add_parser("backfill")
-    b.add_argument("--days", type=int, default=28)
+    b.add_argument("--days", type=_days, default=28)
     b.add_argument("--end", type=date.fromisoformat, default=date.today())
-    a = p.parse_args()
+    a = p.parse_args(argv)
     if a.cmd == "run":
         run_day(a.day)
     else:

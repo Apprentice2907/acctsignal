@@ -42,6 +42,16 @@
   svg { display:block; width:100%; height:60px; }
   ul.sim { list-style:none; margin:0; padding:0; } ul.sim li { padding:4px 0; display:flex; justify-content:space-between; gap:8px; }
   a { color:var(--accent); }
+  td.domain { overflow-wrap:anywhere; }
+  /* Phones: each account becomes a card instead of a squeezed six-column table. */
+  @media (max-width:700px) {
+    thead { display:none; }
+    tbody tr.row { display:grid; grid-template-columns:22px 1fr auto auto; gap:6px 10px;
+                   padding:12px 4px; border-bottom:1px solid var(--line); }
+    tbody tr.row td { border:0; padding:0; }
+    td.action, td.summary { grid-column:2 / -1; }
+    .bar { width:48px; }
+  }
 </style>
 </head>
 <body>
@@ -83,21 +93,27 @@ get("/health").then(h => {
 }).catch(() => $("health").textContent = "pipeline: unreachable");
 
 get("/accounts?limit=50").then(rows => {
+  if (!rows.length) {
+    $("accounts").innerHTML = `<tr><td colspan="6" class="muted">No scores yet. Load data with
+      <code>python -m acctsignal.pipeline backfill --days 28</code>, or run
+      <code>docker compose up api</code>, which does it for you.</td></tr>`;
+    return;
+  }
   $("accounts").innerHTML = rows.map(r => `
     <tr class="row" data-d="${esc(r.company_domain)}" data-n="${esc(r.company_name)}">
       <td class="num">${r.intent_rank}</td>
-      <td><b>${esc(r.company_name)}</b><br><span class="muted">${esc(r.company_domain)}</span></td>
+      <td class="domain"><b>${esc(r.company_name)}</b><br><span class="muted">${esc(r.company_domain)}</span></td>
       <td class="num">${r.intent_score}<span class="bar"><i style="width:${r.intent_score}%"></i></span></td>
-      <td class="num">${r.surge_ratio ?? "–"}×</td>
-      <td><span class="pill ${esc(r.recommended_action)}">${esc(r.recommended_action).replace("_", " ")}</span></td>
-      <td>${esc(r.summary)}</td>
+      <td class="num">${r.surge_ratio == null ? "–" : r.surge_ratio + "×"}</td>
+      <td class="action"><span class="pill ${esc(r.recommended_action)}">${esc(r.recommended_action).replace("_", " ")}</span></td>
+      <td class="summary">${esc(r.summary)}</td>
     </tr>`).join("");
   document.querySelectorAll("tr.row").forEach(tr => tr.onclick = () => select(tr));
   // Shareable links: /?account=litware.example opens that account.
   const want = new URLSearchParams(location.search).get("account");
   const tr = want && [...document.querySelectorAll("tr.row")].find(r => r.dataset.d === want);
-  if (tr) select(tr);
-}).catch(() => $("accounts").innerHTML = `<tr><td colspan="6">No scores yet. Run the backfill first.</td></tr>`);
+  if (tr) select(tr, false);
+}).catch(() => $("accounts").innerHTML = `<tr><td colspan="6">Could not load accounts: the API or database is unavailable.</td></tr>`);
 
 get("/alerts").then(rows => {
   $("alerts").innerHTML = rows.length ? rows.map(a => `
@@ -114,15 +130,17 @@ function spark(points) {
     <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2"/></svg>`;
 }
 
-async function select(tr) {
+async function select(tr, scroll = true) {
   document.querySelectorAll("tr.sel").forEach(x => x.classList.remove("sel"));
   tr.classList.add("sel");
   const d = tr.dataset.d;
   history.replaceState(null, "", `?account=${encodeURIComponent(d)}`);
   $("detail-title").textContent = tr.dataset.n;
+  // On phones the detail panel sits below the list; bring it into view.
+  if (scroll && matchMedia("(max-width:900px)").matches) $("detail-title").scrollIntoView({behavior: "smooth"});
   $("detail").innerHTML = "Loading…";
-  const [hist, sim] = await Promise.all([get(`/accounts/${d}/history`).catch(() => []),
-                                         get(`/accounts/${d}/similar`).catch(() => [])]);
+  const [hist, sim] = await Promise.all([get(`/accounts/${encodeURIComponent(d)}/history`).catch(() => []),
+                                         get(`/accounts/${encodeURIComponent(d)}/similar`).catch(() => [])]);
   $("detail").innerHTML = `
     <div class="muted">Score, last ${hist.length} runs (dashed line = in-market threshold)</div>
     ${spark(hist)}

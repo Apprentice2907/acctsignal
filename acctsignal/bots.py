@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 
 BOT_UA = re.compile(
-    r"bot|crawl|spider|slurp|python-requests|curl/|wget|headlesschrome|phantomjs|"
+    r"(?<!cu)bot|crawl|spider|slurp|python-requests|curl/|wget|headlesschrome|phantomjs|"
     r"scrapy|httpclient|go-http-client|java/|okhttp",
     re.IGNORECASE,
 )

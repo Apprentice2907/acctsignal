@@ -16,7 +16,7 @@ IN_MARKET = {"contoso-health.example", "litware.example", "woodgrove.example",
 TICKETS = [json.loads(line) for line in
            (Path(__file__).resolve().parent.parent / "evals" / "tickets.jsonl")
            .read_text(encoding="utf-8").splitlines() if line.strip()]
-TABLES = ("account_intent, account_intent_history, attribution_alerts, account_similarity, "
+TABLES = ("schema_version, account_intent, account_intent_history, attribution_alerts, account_similarity, "
           "pipeline_runs, resolved_events, raw_events")
 
 
@@ -208,29 +208,95 @@ def test_run_log_is_not_blocked_by_schema_init(conn):
 
 
 def test_live_events_identify_now_and_dedupe(client, conn):
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    at = lambda sec: (now - timedelta(minutes=10) + timedelta(seconds=sec)).isoformat()  # noqa: E731
     batch = [
-        {"event_id": "live-1", "ip": "198.18.2.40", "url": "/pricing", "session_id": "live-s",
-         "user_agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36",
-         "ts": "2026-11-29T12:00:00Z"},
+        {"event_id": "live-1", "ip": "198.18.2.40", "url": "https://acme.example/pricing/?utm=ad",
+         "session_id": "live-s", "user_agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36",
+         "ts": at(0)},
         {"event_id": "live-2", "ip": "203.0.113.200", "url": "/docs/api", "session_id": "live-v",
-         "user_agent": "Mozilla/5.0 (Macintosh) Safari/605.1.15", "ts": "2026-11-29T12:00:05Z"},
+         "user_agent": "Mozilla/5.0 (Macintosh) Safari/605.1.15", "ts": at(5)},
         {"event_id": "live-3", "ip": "198.18.5.9", "url": "/pricing", "session_id": "live-b",
-         "user_agent": "python-requests/2.32.3", "ts": "2026-11-29T12:00:06Z"},
+         "user_agent": "python-requests/2.32.3", "ts": at(6)},
+        {"event_id": "live-1", "ip": "198.18.2.40", "url": "/pricing", "session_id": "live-s",
+         "ts": at(7)},                                   # same id twice in one request
     ]
-    out = {r["event_id"]: r for r in client.post("/events", json=batch).json()}
+    res = client.post("/events", json=batch).json()
+    assert [r["duplicate"] for r in res] == [False, False, False, True]
+    out = {r["event_id"]: r for r in res[:3]}
     assert out["live-1"]["company_domain"] == "contoso-health.example" and not out["live-1"]["is_bot"]
     assert out["live-2"]["resolution_kind"] == "hosting" and out["live-2"]["bot_reason"] == "datacenter_ip"
     assert out["live-3"]["bot_reason"] == "ua_signature"
-    assert not any(r["duplicate"] for r in out.values())
+    topic = conn.execute("SELECT topic FROM resolved_events WHERE event_id = 'live-1'").fetchone()
+    assert topic["topic"] == "pricing"                   # full URL with query string still classified
 
-    again = client.post("/events", json=batch[:1]).json()
-    assert again[0]["duplicate"] is True
+    assert client.post("/events", json=batch[:1]).json()[0]["duplicate"] is True
     n = conn.execute("SELECT count(*) AS n FROM resolved_events WHERE event_id LIKE 'live-%'").fetchone()
     assert n["n"] == 3
 
-    assert client.post("/events", json=[{"ip": "999.1.1.1", "url": "/", "session_id": "x"}]).status_code == 422
-    # The nightly batch is the source of truth: re-running the day replaces live rows.
+    bad = [{"ip": "999.1.1.1", "url": "/", "session_id": "x"},
+           {"ip": "198.18.2.9", "url": "", "session_id": "x"},
+           {"ip": "198.18.2.9", "url": "/p", "session_id": ""},
+           {"ip": "198.18.2.9", "url": "/p", "session_id": "x", "ts": "1900-01-01T00:00:00"},
+           {"ip": "198.18.2.9", "url": "/p", "session_id": "x", "ts": (now + timedelta(days=1)).isoformat()}]
+    for b in bad:
+        assert client.post("/events", json=[b]).status_code == 422, b
+
+    # A batch re-run of the day keeps live events and re-resolves them; it used to delete them.
     from acctsignal.pipeline import run_day
-    run_day(END, anchor=END)
-    n = conn.execute("SELECT count(*) AS n FROM raw_events WHERE event_id LIKE 'live-%'").fetchone()
-    assert n["n"] == 0
+    run_day(now.date(), score=False)
+    rows = conn.execute("SELECT r.source, e.is_bot FROM raw_events r JOIN resolved_events e "
+                        "USING (event_id) WHERE event_id LIKE 'live-%'").fetchall()
+    assert len(rows) == 3 and {r["source"] for r in rows} == {"live"}
+    conn.execute("DELETE FROM raw_events WHERE day = %s", (now.date(),))
+    conn.commit()
+
+
+def test_domains_are_case_insensitive(client):
+    assert client.get("/accounts/Litware.Example.").status_code == 200
+    assert client.get("/audit/LITWARE.EXAMPLE").status_code == 200
+
+
+def test_fresh_database_and_database_down(monkeypatch):
+    import psycopg
+    from fastapi.testclient import TestClient
+
+    import api.main as m
+    from acctsignal.config import DATABASE_URL
+    from acctsignal.db import connect
+
+    with psycopg.connect(DATABASE_URL, autocommit=True) as c:
+        c.execute("DROP SCHEMA IF EXISTS fresh_db CASCADE")
+        c.execute("CREATE SCHEMA fresh_db")
+    sep = "&" if "?" in DATABASE_URL else "?"
+    fresh = f"{DATABASE_URL}{sep}options=-csearch_path%3Dfresh_db"
+    try:
+        monkeypatch.setattr(m, "connect", lambda: connect(fresh))
+        with TestClient(m.app) as c:                    # startup creates the schema
+            assert c.get("/health").json()["status"] == "no_data"
+            assert c.get("/accounts").json() == []
+            assert c.get("/alerts").json() == []
+        monkeypatch.setattr(m, "connect", lambda: connect("postgresql://x:y@127.0.0.1:1/none"))
+        with TestClient(m.app) as c:                    # database down: 503, not a bare 500
+            for path in ("/health", "/accounts", "/diagnose?ip=198.18.2.1"):
+                r = c.get(path)
+                assert r.status_code == 503 and "unavailable" in r.json()["detail"], path
+            assert c.get("/identify", params={"ip": "198.18.2.1"}).status_code == 200
+    finally:
+        with psycopg.connect(DATABASE_URL, autocommit=True) as c:
+            c.execute("DROP SCHEMA IF EXISTS fresh_db CASCADE")
+
+
+def test_pipeline_does_not_wait_on_open_readers(conn):
+    # Regression: every run executed ALTER TABLE ... ADD COLUMN IF NOT EXISTS, which needs
+    # ACCESS EXCLUSIVE and so queued behind any open read transaction (here, this test's
+    # own connection), deadlocking the run. Migrations now run only when out of date.
+    from acctsignal.db import connect, init_schema
+
+    conn.execute("SELECT count(*) FROM raw_events").fetchone()     # leave a read open
+    with connect() as other:
+        other.execute("SET lock_timeout = '3s'")
+        init_schema(other)                                          # must not need a lock
+    conn.commit()

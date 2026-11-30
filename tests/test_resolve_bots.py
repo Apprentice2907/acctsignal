@@ -88,3 +88,40 @@ def test_ranges_for_domain():
     assert R.ranges_for("contoso-health.example") == [
         {"cidr": "198.18.2.0/24", "asn": 64602, "company_name": "Contoso Health"}]
     assert R.ranges_for("nope.example") == []
+
+
+def test_ipv6_never_collides_with_ipv4_ranges():
+    # ::198.18.2.40 has the same integer value as 198.18.2.40 but is a different address.
+    assert R.resolve("::198.18.2.40").kind == "unknown"
+    assert R.resolve("2001:db8::1").kind == "unknown"
+    # An IPv4-mapped IPv6 address *is* the IPv4 address.
+    assert R.resolve("::ffff:198.18.2.40").company_domain == "contoso-health.example"
+    assert R.resolve(" 198.18.2.40 ").company_domain == "contoso-health.example"
+
+
+def test_device_names_are_not_bots():
+    assert bots.ua_reason("Mozilla/5.0 (Linux; Android 10; CUBOT X30) Chrome/120 Mobile Safari") is None
+    assert bots.ua_reason("Mozilla/5.0 (compatible; bingbot/2.0)") == "ua_signature"
+    assert bots.ua_reason("Mozilla/5.0 (compatible; AhrefsBot/7.0)") == "ua_signature"
+
+
+def test_topics_from_real_world_urls():
+    from acctsignal.generate import topic_for
+
+    for url, topic in [("/pricing", "pricing"), ("/pricing/", "pricing"),
+                       ("/pricing?utm_source=ad#plans", "pricing"), ("/Pricing", "pricing"),
+                       ("https://www.example.com/demo", "pricing"), ("/docs/api/v2/auth", "docs"),
+                       ("/blog/new-post", "blog"), ("/careers/engineering/123", "careers"),
+                       ("/customers/retail", "case_studies"), ("/pricingx", "other"), ("/", "other")]:
+        assert topic_for(url) == topic, url
+
+
+def test_cli_rejects_nonsense_day_counts():
+    import pytest
+
+    from acctsignal.pipeline import main
+
+    for bad in ("0", "-3", "400", "abc"):
+        with pytest.raises(SystemExit) as e:
+            main(["backfill", "--days", bad])
+        assert e.value.code == 2

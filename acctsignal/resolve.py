@@ -35,6 +35,7 @@ class _Range:
     company_domain: str
     asn: int
     prefixlen: int
+    version: int
 
 
 class IpResolver:
@@ -51,11 +52,16 @@ class IpResolver:
                     company_domain=r["company_domain"],
                     asn=int(r["asn"]),
                     prefixlen=net.prefixlen,
+                    version=net.version,
                 ))
-        rows.sort(key=lambda x: x.start)
-        self._check_no_overlap(rows)
-        self._ranges = rows
-        self._starts = [r.start for r in rows]
+        # IPv4 and IPv6 integers overlap numerically (::198.18.2.40 == 198.18.2.40 as an
+        # int), so each version gets its own sorted table.
+        self._tables: dict[int, tuple[list[int], list[_Range]]] = {}
+        for v in (4, 6):
+            rs = sorted((r for r in rows if r.version == v), key=lambda x: x.start)
+            self._check_no_overlap(rs)
+            self._tables[v] = ([r.start for r in rs], rs)
+        self._ranges = [r for v in (4, 6) for r in self._tables[v][1]]
 
     def ranges_for(self, domain: str) -> list[dict]:
         """Registered ranges for a company domain (for the domain audit)."""
@@ -71,15 +77,19 @@ class IpResolver:
 
     def resolve(self, ip: str) -> Resolution:
         try:
-            addr = int(ipaddress.ip_address(ip))
-        except ValueError:
+            parsed = ipaddress.ip_address(ip.strip())
+        except (ValueError, AttributeError):
             return Resolution(ip, "invalid", None, None, None, 0.0, "not a valid IP")
+        if parsed.version == 6 and parsed.ipv4_mapped:      # ::ffff:a.b.c.d is IPv4
+            parsed = parsed.ipv4_mapped
 
-        i = bisect.bisect_right(self._starts, addr) - 1
-        if i < 0 or addr > self._ranges[i].end:
+        starts, ranges = self._tables[parsed.version]
+        addr = int(parsed)
+        i = bisect.bisect_right(starts, addr) - 1
+        if i < 0 or addr > ranges[i].end:
             return Resolution(ip, "unknown", None, None, None, 0.0, "no matching range")
 
-        r = self._ranges[i]
+        r = ranges[i]
         if r.kind == "company":
             # Narrower prefixes are more likely to be the company's own block.
             conf = 0.95 if r.prefixlen >= 24 else 0.8

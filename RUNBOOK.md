@@ -66,6 +66,14 @@ threshold in `attribution_audit.sql` only after adding a test case that covers i
    label was wrong, change it in `evals/cases.jsonl` with a `note` explaining why, then
    run `--update-baseline`.
 
+## Changing the database schema
+
+Edit `acctsignal/sql/schema.sql` with idempotent DDL (`IF NOT EXISTS`) and bump
+`SCHEMA_VERSION` in `acctsignal/db.py`. The next run or API start applies it once.
+Migrations run with `lock_timeout = 10s`. If one fails with a lock timeout, find the
+long-running query blocking it (`SELECT pid, state, query FROM pg_stat_activity`) and
+re-run once it has finished.
+
 ## After deploying new pipeline code
 
 Restart the Airflow scheduler and workers (`docker compose restart airflow`). A
