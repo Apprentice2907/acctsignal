@@ -93,6 +93,10 @@ get("/accounts?limit=50").then(rows => {
       <td>${esc(r.summary)}</td>
     </tr>`).join("");
   document.querySelectorAll("tr.row").forEach(tr => tr.onclick = () => select(tr));
+  // Shareable links: /?account=litware.example opens that account.
+  const want = new URLSearchParams(location.search).get("account");
+  const tr = want && [...document.querySelectorAll("tr.row")].find(r => r.dataset.d === want);
+  if (tr) select(tr);
 }).catch(() => $("accounts").innerHTML = `<tr><td colspan="6">No scores yet. Run the backfill first.</td></tr>`);
 
 get("/alerts").then(rows => {
@@ -114,6 +118,7 @@ async function select(tr) {
   document.querySelectorAll("tr.sel").forEach(x => x.classList.remove("sel"));
   tr.classList.add("sel");
   const d = tr.dataset.d;
+  history.replaceState(null, "", `?account=${encodeURIComponent(d)}`);
   $("detail-title").textContent = tr.dataset.n;
   $("detail").innerHTML = "Loading…";
   const [hist, sim] = await Promise.all([get(`/accounts/${d}/history`).catch(() => []),

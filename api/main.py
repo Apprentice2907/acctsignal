@@ -11,22 +11,27 @@ GET /accounts/{domain}                one account's intent and summary
 GET /accounts/{domain}/history        score trend
 GET /accounts/{domain}/similar        lookalike accounts
 GET /runs?limit=20                    pipeline run log
+POST /events                          real-time ingestion: store events, identify visitors now
 """
 
 from __future__ import annotations
 
+import ipaddress
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field, field_validator
 
 from acctsignal.db import connect
+from acctsignal.live import ingest_live
 from acctsignal.resolve import IpResolver
 from acctsignal.triage import diagnose_ip, domain_audit
 
-app = FastAPI(title="AcctSignal", version="0.2.0",
+app = FastAPI(title="AcctSignal", version="0.3.0",
               description="B2B account identification, bot filtering and intent scoring.")
 _resolver = IpResolver()
 _STATIC = Path(__file__).resolve().parent / "static"
@@ -147,3 +152,33 @@ def runs(limit: int = Query(20, ge=1, le=500), conn=Depends(get_conn)):
     return conn.execute(
         "SELECT day, step, status, rows, duration_ms, error, finished_at FROM pipeline_runs "
         "ORDER BY id DESC LIMIT %s", (limit,)).fetchall()
+
+
+class Event(BaseModel):
+    event_id: str = Field(default_factory=lambda: uuid.uuid4().hex, max_length=64)
+    ts: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    ip: str = Field(examples=["198.18.2.40"])
+    user_agent: str | None = Field(None, max_length=1024)
+    url: str = Field(max_length=2048, examples=["/pricing"])
+    session_id: str = Field(max_length=64, examples=["s-123"])
+
+    @field_validator("ip")
+    @classmethod
+    def valid_ip(cls, v: str) -> str:
+        return str(ipaddress.ip_address(v))      # raises -> 422 with a clear message
+
+    @field_validator("ts")
+    @classmethod
+    def utc_naive(cls, v: datetime) -> datetime:
+        # The warehouse stores UTC without a zone; convert aware timestamps.
+        return v.astimezone(UTC).replace(tzinfo=None) if v.tzinfo else v
+
+
+@app.post("/events")
+def post_events(events: list[Event] = Body(...), conn=Depends(get_conn)):
+    """Store up to 1,000 events and return who each visitor is, right away. Re-sending
+    an event_id is a no-op (`duplicate: true`), so retries are safe. Session-level bot
+    rules run in the nightly batch, which then replaces these results."""
+    if len(events) > 1000:
+        raise HTTPException(413, "at most 1000 events per request")
+    return ingest_live(conn, [e.model_dump() for e in events], _resolver)

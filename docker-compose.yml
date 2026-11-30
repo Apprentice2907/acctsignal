@@ -11,13 +11,23 @@ services:
       interval: 3s
       retries: 20
 
-  api:
+  # One-shot: loads 28 days of synthetic traffic and scores it, then exits.
+  seed:
     build: .
+    image: acctsignal:local
+    command: ["python", "-m", "acctsignal.pipeline", "backfill", "--days", "28"]
     environment:
       DATABASE_URL: postgresql://acct:acct@postgres:5432/acctsignal
-    ports: ["8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }
+
+  api:
+    image: acctsignal:local
+    environment:
+      DATABASE_URL: postgresql://acct:acct@postgres:5432/acctsignal
+    ports: ["${API_PORT:-8000}:8000"]
+    depends_on:
+      seed: { condition: service_completed_successfully }
 
   airflow:
     image: apache/airflow:2.10.5-python3.12

@@ -6,6 +6,12 @@ Work out which companies are visiting a website, throw away bot noise, catch wro
 attributions before a customer reports them, and score each account's buying intent.
 A small, end-to-end, tested version of B2B account identification.
 
+**Try it in one command** (needs Docker): `docker compose up api`, then open
+<http://localhost:8000>. It seeds 28 days of traffic, scores it and serves the
+dashboard. The API image is also published at `ghcr.io/apprentice2907/acctsignal`.
+
+![AcctSignal dashboard: ranked accounts, score trend, lookalikes and attribution alerts](docs/dashboard.png)
+
 ## Results
 
 | | |
@@ -14,7 +20,7 @@ A small, end-to-end, tested version of B2B account identification.
 | **Support tickets diagnosed automatically** | **11 / 11** labelled tickets get the right root cause and a suggested fix ([`evals/tickets.jsonl`](evals/tickets.jsonl)) |
 | **Summary eval** | 19 / 19 hand-labelled cases, CI fails on any regression |
 | **Throughput** (one laptop, one core) | 232k events/s ingest with `COPY` (3.3× faster than `executemany`), 33k events/s resolve + bot filter |
-| **Tests** | 43 (unit + end-to-end on real Postgres), plus the Airflow DAG run end to end in CI |
+| **Tests** | 44 (unit + end-to-end on real Postgres), plus the Airflow DAG run end to end in CI |
 
 All data is synthetic, so the generator knows the truth: which accounts are really
 buying, which traffic is a bot and which attribution is wrong. That is what makes the
@@ -57,9 +63,13 @@ GitHub Actions: lint → tests → eval gates → real DAG run → container ima
 | Ticket triage | `GET /diagnose`, [`triage.py`](acctsignal/triage.py) | Turns "why isn't this visitor showing up?" into one of 9 root-cause codes with a fix: `vpn_or_hosting`, `bot_filtered`, `attribution_suspect`, `not_seen`, … Checked against a labelled ticket set in CI. |
 | Domain audit | `GET /audit/{domain}` | Self-service: registered ranges, traffic, bot share by reason, top IPs with share of human traffic, alerts, and a plain-language verdict. |
 | Eval harness | [`evals/`](evals/) | 19 hand-labelled cases. Checks action, keyword grounding (no invented topics), keyword relevance, required/forbidden phrases, and that numbers match the data. Fails on any case that passed before. Any summarizer, including a model-backed one, plugs in with `--summarizer module:function`. |
-| Dashboard | `GET /` | Ranked accounts, score trend, lookalikes, alerts and pipeline freshness. |
+| Real-time ingestion | `POST /events`, [`live.py`](acctsignal/live.py) | Stores events and identifies each visitor immediately (speed layer). Validated with pydantic, idempotent on `event_id` so clients can retry. Session-level bot rules need the whole day, so the nightly batch re-resolves it and replaces the live answer: batch is the source of truth. |
+| Dashboard | `GET /` | Ranked accounts, score trend, lookalikes, alerts and pipeline freshness. `/?account=<domain>` links straight to one account. |
 
 ## Run it (Windows PowerShell)
+
+Everything in Docker: `docker compose up api` (set `$env:API_PORT=8001` first if port
+8000 is taken). For development:
 
 ```powershell
 python -m venv .venv; .venv\Scripts\pip install -r requirements.txt
@@ -74,6 +84,7 @@ Open <http://localhost:8000> for the dashboard and <http://localhost:8000/docs> 
 - `/diagnose?ip=198.18.4.77`: the shared proxy, flagged as `attribution_suspect`
 - `/audit/tailspin.example`: the domain audit that catches it
 - `/accounts/litware.example/similar`: lookalike accounts
+- `POST /events` with `[{"ip": "198.18.2.40", "url": "/pricing", "session_id": "s1"}]`: identified as Contoso Health instantly
 
 **Airflow:** run `docker compose up -d airflow`, open <http://localhost:8080> (the
 password is printed in `docker compose logs airflow`) and trigger `acctsignal_daily`.

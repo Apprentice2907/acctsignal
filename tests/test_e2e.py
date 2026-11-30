@@ -205,3 +205,32 @@ def test_run_log_is_not_blocked_by_schema_init(conn):
     assert row and row["status"] == "success"
     conn.execute("DELETE FROM pipeline_runs WHERE day = %s", (probe,))
     conn.commit()
+
+
+def test_live_events_identify_now_and_dedupe(client, conn):
+    batch = [
+        {"event_id": "live-1", "ip": "198.18.2.40", "url": "/pricing", "session_id": "live-s",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36",
+         "ts": "2026-11-29T12:00:00Z"},
+        {"event_id": "live-2", "ip": "203.0.113.200", "url": "/docs/api", "session_id": "live-v",
+         "user_agent": "Mozilla/5.0 (Macintosh) Safari/605.1.15", "ts": "2026-11-29T12:00:05Z"},
+        {"event_id": "live-3", "ip": "198.18.5.9", "url": "/pricing", "session_id": "live-b",
+         "user_agent": "python-requests/2.32.3", "ts": "2026-11-29T12:00:06Z"},
+    ]
+    out = {r["event_id"]: r for r in client.post("/events", json=batch).json()}
+    assert out["live-1"]["company_domain"] == "contoso-health.example" and not out["live-1"]["is_bot"]
+    assert out["live-2"]["resolution_kind"] == "hosting" and out["live-2"]["bot_reason"] == "datacenter_ip"
+    assert out["live-3"]["bot_reason"] == "ua_signature"
+    assert not any(r["duplicate"] for r in out.values())
+
+    again = client.post("/events", json=batch[:1]).json()
+    assert again[0]["duplicate"] is True
+    n = conn.execute("SELECT count(*) AS n FROM resolved_events WHERE event_id LIKE 'live-%'").fetchone()
+    assert n["n"] == 3
+
+    assert client.post("/events", json=[{"ip": "999.1.1.1", "url": "/", "session_id": "x"}]).status_code == 422
+    # The nightly batch is the source of truth: re-running the day replaces live rows.
+    from acctsignal.pipeline import run_day
+    run_day(END, anchor=END)
+    n = conn.execute("SELECT count(*) AS n FROM raw_events WHERE event_id LIKE 'live-%'").fetchone()
+    assert n["n"] == 0
